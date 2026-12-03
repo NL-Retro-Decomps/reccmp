@@ -128,11 +128,12 @@ def read_function_set(binfile: Image, addr: int) -> tuple[int, ...]:
 
 
 ATEXIT_PATTERN = re.compile(
-    rb"(?:\xb9.{4}\xe8.{4})?\x68(.{4})\xe8(.{4})\x59\xc3", re.DOTALL
+    rb"(?:(?:\x68.{4}|\x6a.)*\xb9.{4}\xe8.{4})?\x68(.{4})\xe8(.{4})\x59\xc3", re.DOTALL
 )
 """Observed patterns for registering a global object's destructor with atexit:
 1. Atexit setter:    PUSH <destructor>; CALL _atexit; POP ECX; RET
-2. Initializer:      MOV ECX, <object>; CALL <constructor>; followed by (1)
+2. Initializer:      MOV ECX, <object>; CALL <constructor>; followed by (1).
+   The constructor's arguments, if any, are pushed first: PUSH imm32 or PUSH imm8.
 The setter is the second function of the CALL + JMP thunk. Without a thunk,
 the initializer constructs the object and registers the destructor itself."""
 

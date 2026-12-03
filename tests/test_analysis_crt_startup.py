@@ -332,11 +332,31 @@ ATEXIT_NOT_SETTER_PATTERNS = (
         id="destructor outside of the image",
     ),
     pytest.param(
-        b"\x6a\x01\xb9\x00\x00\x41\x00\xe8\xf4\x00\x00\x00"
+        b"\x33\xc0\xb9\x00\x00\x41\x00\xe8\xf4\x00\x00\x00"
         b"\x68\x30\x00\x40\x00\xe8\xea\x00\x00\x00\x59\xc3",
         id="other code before the constructor call",
     ),
 )
+
+
+def test_read_atexit_call_constructor_arguments():
+    """Should read the destructor address and call target if the initializer
+    pushes arguments for the constructor first, e.g. a global CString
+    constructed from a string literal."""
+    code = (
+        b"\x68\x00\x10\x41\x00"  # push 0x411000
+        b"\x6a\x01"  # push 1
+        b"\xb9\x00\x00\x41\x00"  # mov ecx, 0x410000
+        b"\xe8\xcf\x00\x00\x00"  # call 0x400100
+        b"\x68\x30\x00\x40\x00"  # push 0x400030
+        b"\xe8\xc5\x00\x00\x00"  # call 0x400100
+        b"\x59"  # pop ecx
+        b"\xc3"  # ret
+    )
+    memory = bytearray(0x200)
+    memory[0x20 : 0x20 + len(code)] = code
+    binfile = RawImage.from_memory(bytes(memory), base_addr=0x400000)
+    assert read_atexit_call(binfile, 0x400020) == (0x400030, 0x400100)
 
 
 @pytest.mark.parametrize("code", ATEXIT_NOT_SETTER_PATTERNS)
