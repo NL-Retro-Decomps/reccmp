@@ -73,6 +73,9 @@ class EntityKeyValueStore(TypedDict):
     """For STRING/WIDECHAR entities, was this string detected by reading source code?
     (As opposed to one autodetected by a heuristic.)"""
 
+    module: NotRequired[int]
+    """For a RECOMP entity, the id of the module (object file) that contributes it."""
+
     parent_function: NotRequired[int]
     """The orig address of the function that owns this static variable."""
 

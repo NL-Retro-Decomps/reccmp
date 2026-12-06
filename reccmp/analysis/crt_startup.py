@@ -4,9 +4,11 @@ import struct
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Iterator
+import bisect
+import capstone
 from reccmp.analysis.xref import FunctionXrefMap, Xref, get_function_xrefs
 from reccmp.formats import Image
-from reccmp.types import ImageId
+from reccmp.types import EntityType, ImageId
 from reccmp.compare.db import EntityDb
 
 
@@ -259,6 +261,120 @@ def detect_crt_startup_arrays(
         array_type: read_crt_functions(binfile, array_range, atexit_addrs)
         for array_type, array_range in iter_crt_array_ranges(labels)
     }
+
+
+_shape_disassembler = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+
+
+def read_code_shape(binfile: Image, addr: int, limit: int = 64) -> tuple[str, ...]:
+    """Return the mnemonics of the function at `addr` up to its first RET,
+    or an empty tuple if there is no RET within `limit` bytes. Two functions
+    with the same shape differ at most in their operands."""
+    try:
+        data = binfile.read(addr, limit)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return ()
+    shape = []
+    for inst in _shape_disassembler.disasm(data, addr):
+        shape.append(inst.mnemonic)
+        if inst.mnemonic == "ret":
+            return tuple(shape)
+    return ()
+
+
+def pair_entries_by_module(
+    db: EntityDb,
+    orig_bin: Image,
+    recomp_bin: Image,
+    orig_array: CrtStartupArray,
+    recomp_array: CrtStartupArray,
+    pairs: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    """Pair array entries that the xref matching could not, through the object
+    file they come from.
+
+    Typical case: the guarded initializer of a template static member, which
+    every object file that uses the member emits for the same variable. All
+    copies reference the same guard and the same destructor, so the xrefs
+    cannot tell them apart, and the order of the arrays follows the link order,
+    which a recompilation may not reproduce.
+
+    An object file's initializers sit next to its code. For an unpaired orig
+    entry, take the first matched function after its initializer and before
+    the next initializer of the same code shape; the recomp side of that match
+    names the module (object file). The entry is paired with the unpaired
+    recomp entry of the same code shape from that module, if there is exactly
+    one. If two orig entries lead to the same recomp entry, neither is paired."""
+
+    def target(array: CrtStartupArray, entry: int) -> int:
+        return array.function_set.get(entry, (entry,))[0]
+
+    orig_paired = {o for o, _ in pairs}
+    recomp_paired = {r for _, r in pairs}
+    orig_left = {
+        entry: target(orig_array, entry)
+        for entry in orig_array.entries
+        if entry not in orig_paired
+    }
+    recomp_left = {
+        entry: target(recomp_array, entry)
+        for entry in recomp_array.entries
+        if entry not in recomp_paired
+    }
+    if not orig_left or not recomp_left:
+        return []
+
+    orig_shapes = {e: read_code_shape(orig_bin, t) for e, t in orig_left.items()}
+    recomp_shapes = {e: read_code_shape(recomp_bin, t) for e, t in recomp_left.items()}
+
+    # Recomp entries by (module, code shape).
+    by_module: dict[tuple[int, tuple[str, ...]], list[int]] = {}
+    for entry, addr in recomp_left.items():
+        ent = db.get(ImageId.RECOMP, addr)
+        module = ent.get("module") if ent is not None else None
+        if module is not None and recomp_shapes[entry]:
+            by_module.setdefault((module, recomp_shapes[entry]), []).append(entry)
+
+    # Matched functions, by orig address.
+    matched = sorted(
+        (m.orig_addr, m.recomp_addr)
+        for m in db.get_matches()
+        if m.entity_type == EntityType.FUNCTION
+    )
+    matched_orig = [o for o, _ in matched]
+
+    # Orig initializer addresses by code shape, to find where the next object file begins.
+    starts: dict[tuple[str, ...], list[int]] = {}
+    for entry, addr in orig_left.items():
+        starts.setdefault(orig_shapes[entry], []).append(addr)
+    for addrs in starts.values():
+        addrs.sort()
+
+    proposals: dict[int, list[int]] = {}
+    for entry, addr in orig_left.items():
+        shape = orig_shapes[entry]
+        if not shape:
+            continue
+        same_shape = starts[shape]
+        i = bisect.bisect_right(same_shape, addr)
+        limit = same_shape[i] if i < len(same_shape) else None
+        j = bisect.bisect_right(matched_orig, addr)
+        if j == len(matched_orig):
+            continue
+        next_orig, next_recomp = matched[j]
+        if limit is not None and next_orig >= limit:
+            continue
+        ent = db.get(ImageId.RECOMP, next_recomp)
+        module = ent.get("module") if ent is not None else None
+        candidates = by_module.get((module, shape), [])
+        if len(candidates) == 1:
+            proposals.setdefault(candidates[0], []).append(entry)
+
+    return [
+        (orig_entries[0], recomp_entry)
+        for recomp_entry, orig_entries in proposals.items()
+        if len(orig_entries) == 1
+    ]
 
 
 def match_function_sets(

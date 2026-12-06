@@ -8,6 +8,7 @@ from reccmp.analysis.crt_startup import (
     collect_crt_xrefs,
     match_destructors,
     match_function_sets,
+    pair_entries_by_module,
 )
 from reccmp.analysis.xref import create_xref_matches
 from reccmp.cvdump.demangler import (
@@ -111,6 +112,9 @@ def match_crt_startup(db: EntityDb, orig_bin: PEImage, recomp_bin: PEImage):
             collect_crt_xrefs(db, ImageId.ORIG, orig_bin, orig_array)
             collect_crt_xrefs(db, ImageId.RECOMP, recomp_bin, recomp_array)
             pairs = create_xref_matches(orig_array.xrefs, recomp_array.xrefs)
+            pairs += pair_entries_by_module(
+                db, orig_bin, recomp_bin, orig_array, recomp_array, pairs
+            )
             matches.extend(match_function_sets(orig_array, recomp_array, pairs))
             matches.extend(match_destructors(orig_array, recomp_array, pairs))
 

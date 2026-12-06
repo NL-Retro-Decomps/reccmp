@@ -82,6 +82,9 @@ class CvdumpNode:
     # Size as reported by SECTION CONTRIBUTIONS section. Not guaranteed to be
     # accurate.
     section_contribution: int | None = None
+    # Id of the module (object file) the SECTION CONTRIBUTIONS section
+    # attributes this address to.
+    module: int | None = None
     symbol_entry: SymbolsEntry | None = None
     # Preliminary - only used for non-static variables at the moment
     data_type: TypeInfo | None = None
@@ -197,6 +200,7 @@ class CvdumpAnalysis:
                 node_dict[key] = CvdumpNode(sizeref.section, sizeref.offset, key)
 
             node_dict[key].section_contribution = sizeref.size
+            node_dict[key].module = sizeref.module
 
         for glo in parser.globals:
             key = get_addr(glo.section, glo.offset)
