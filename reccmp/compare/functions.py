@@ -7,6 +7,7 @@ from reccmp.compare.lines import LinesDb
 from reccmp.compare.pinned_sequences import SequenceMatcherWithPins
 from reccmp.compare.asm.fixes import assert_fixup, find_effective_match
 from reccmp.compare.asm.parse import AsmExcerpt, ParseAsm
+from reccmp.compare.asm.folding import create_folded_name_lookup
 from reccmp.compare.asm.replacement import (
     AddrTestProtocol,
     OperandType,
@@ -106,11 +107,15 @@ class FunctionComparator:
             addr_test=create_valid_addr_lookup(
                 self.db, ImageId.RECOMP, self.recomp_bin
             ),
-            name_lookup=create_name_lookup(
+            name_lookup=create_folded_name_lookup(
                 self.db,
-                ImageId.RECOMP,
-                create_bin_lookup(self.recomp_bin),
-                partial(get_name_for_offset, self.types),
+                self.recomp_bin,
+                create_name_lookup(
+                    self.db,
+                    ImageId.RECOMP,
+                    create_bin_lookup(self.recomp_bin),
+                    partial(get_name_for_offset, self.types),
+                ),
             ),
             is_32bit=self.is_32bit,
         )
