@@ -7,7 +7,10 @@ from reccmp.compare.lines import LinesDb
 from reccmp.compare.pinned_sequences import SequenceMatcherWithPins
 from reccmp.compare.asm.fixes import assert_fixup, find_effective_match
 from reccmp.compare.asm.parse import AsmExcerpt, ParseAsm
-from reccmp.compare.asm.folding import create_folded_name_lookup
+from reccmp.compare.asm.folding import (
+    FoldedPairMatcher,
+    create_folded_name_lookup,
+)
 from reccmp.compare.asm.replacement import (
     AddrTestProtocol,
     OperandType,
@@ -93,6 +96,7 @@ class FunctionComparator:
     is_32bit: bool = True
 
     def __post_init__(self):
+        self.folded_pairs = FoldedPairMatcher(self.db, self.orig_bin, self.recomp_bin)
         self.orig_sanitize = ParseAsm(
             addr_test=create_valid_addr_lookup(self.db, ImageId.ORIG, self.orig_bin),
             name_lookup=create_name_lookup(
@@ -207,6 +211,32 @@ class FunctionComparator:
                 # Unreachable, but mypy doesn't understand
                 assert False
 
+    def _rename_folded_targets(
+        self,
+        orig: AsmExcerpt,
+        recomp: AsmExcerpt,
+        orig_asm: list[str],
+        recomp_asm: list[str],
+        diff: SequenceMatcherWithPins,
+    ) -> bool:
+        """Use the original's line where the two lines differ only in the name of
+        a function that the original linker folded. Returns whether any changed."""
+        changed = False
+        for tag, i1, i2, j1, j2 in diff.get_opcodes():
+            if tag != "replace" or i2 - i1 != j2 - j1:
+                continue
+            for i, j in zip(range(i1, i2), range(j1, j2)):
+                orig_addr, recomp_addr = orig[i][0], recomp[j][0]
+                if (
+                    orig_addr is not None
+                    and recomp_addr is not None
+                    and orig_asm[i] != recomp_asm[j]
+                    and self.folded_pairs.is_folded_pair(orig_addr, recomp_addr)
+                ):
+                    recomp_asm[j] = orig_asm[i]
+                    changed = True
+        return changed
+
     def _compare_function_assembly(
         self,
         orig: AsmExcerpt,
@@ -218,6 +248,9 @@ class FunctionComparator:
         recomp_asm = [x[1] for x in recomp]
 
         diff = SequenceMatcherWithPins(orig_asm, recomp_asm, split_points)
+
+        if self._rename_folded_targets(orig, recomp, orig_asm, recomp_asm, diff):
+            diff = SequenceMatcherWithPins(orig_asm, recomp_asm, split_points)
 
         if diff.ratio() != 1.0:
             # Check whether we can resolve register swaps which are actually
