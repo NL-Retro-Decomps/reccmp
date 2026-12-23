@@ -9,6 +9,7 @@ from reccmp.formats.exceptions import (
     InvalidStringError,
 )
 from reccmp.formats import Image, PEImage, TextFile
+from reccmp.analysis.crt_startup import CPP_INITIALIZER_NAME
 from reccmp.cvdump import CvdumpTypesParser, CvdumpAnalysis
 from reccmp.parser import DecompCodebase
 from reccmp.parser.marker import ProjectAliases
@@ -36,6 +37,8 @@ def load_cvdump_types(cvdump_analysis: CvdumpAnalysis, types: CvdumpTypesParser)
 
 
 def load_cvdump(cvdump_analysis: CvdumpAnalysis, db: EntityDb, recomp_bin: PEImage):
+    object_files = {module.id: module.obj for module in cvdump_analysis.parser.modules}
+
     # Build the list of entries to insert to the DB.
     with db.batch() as batch:
         for sym in cvdump_analysis.nodes:
@@ -100,6 +103,13 @@ def load_cvdump(cvdump_analysis: CvdumpAnalysis, db: EntityDb, recomp_bin: PEIma
 
                 if sym.module is not None:
                     batch.set(ImageId.RECOMP, sym.addr, module=sym.module)
+
+                    if sym.module in object_files:
+                        batch.set(
+                            ImageId.RECOMP,
+                            sym.addr,
+                            object_file=object_files[sym.module],
+                        )
 
                 # Set the cvdump type key so it can be referenced later.
                 if sym.node_type == EntityType.DATA and sym.data_type is not None:
@@ -189,7 +199,12 @@ def load_markers(
                 library=fun.is_library(),
             )
 
-            if fun.name.startswith("?") or fun.name_is_symbol:
+            if fun.name == CPP_INITIALIZER_NAME:
+                # The compiler's name for it is not unique, so match it by the
+                # file it is in. See match_crt_startup().
+                assert fun.filename is not None
+                batch.set(ImageId.ORIG, fun.offset, source_file=str(fun.filename))
+            elif fun.name.startswith("?") or fun.name_is_symbol:
                 batch.set(ImageId.ORIG, fun.offset, symbol=fun.name)
             else:
                 batch.set(ImageId.ORIG, fun.offset, name=fun.name)

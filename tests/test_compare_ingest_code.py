@@ -753,3 +753,24 @@ def test_load_code_with_alias(db: EntityDb, lines_db: LinesDb, binfile: PEImage)
     assert entity is not None
     assert entity.get("name") == "Hello::Test"
     assert entity.get("type") == EntityType.FUNCTION
+
+
+def test_load_code_cpp_initializer(db: EntityDb, lines_db: LinesDb, binfile: PEImage):
+    """The special name for a C++ initializer stands for the code file.
+    It should not be used as the name of the function."""
+    files = (
+        TextFile(
+            PurePath("test.cpp"),
+            dedent("""\
+                // SYNTHETIC: TEST 0x1001dde0
+                // $CRT_CPP_Initializer
+                """),
+        ),
+    )
+    load_markers(files, lines_db, binfile, "TEST", db)
+
+    entity = db.get(ImageId.ORIG, 0x1001DDE0)
+    assert entity is not None
+    assert entity.get("type") == EntityType.FUNCTION
+    assert entity.get("source_file") == "test.cpp"
+    assert entity.get("name") is None

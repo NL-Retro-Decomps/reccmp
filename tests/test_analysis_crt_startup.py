@@ -1,6 +1,8 @@
 import struct
 import pytest
 from reccmp.analysis.crt_startup import (
+    find_object_file,
+    pair_entries_by_source_file,
     find_crt_startup_labels,
     read_crt_functions,
     collect_crt_xrefs,
@@ -454,3 +456,90 @@ def test_match_destructors_none():
     x_array = CrtStartupArray(entries=[500])
     y_array = CrtStartupArray(entries=[600])
     assert not match_destructors(x_array, y_array, [(500, 600)])
+
+
+def test_find_object_file():
+    """Should find the object file with the same name, whatever the kind of path."""
+    objects = {"Z:\\p\\build\\obj\\game\\Light.obj", "Z:\\p\\build\\obj\\game\\box.obj"}
+    assert (
+        find_object_file("/p/src/game/light.cpp", objects)
+        == "Z:\\p\\build\\obj\\game\\Light.obj"
+    )
+    assert find_object_file("/p/src/game/other.cpp", objects) is None
+
+
+def test_find_object_file_same_name():
+    """Should use the directory to choose between object files with the same name."""
+    objects = {"obj\\game\\list.obj", "obj\\engine\\list.obj"}
+    assert find_object_file("src/engine/list.cpp", objects) == "obj\\engine\\list.obj"
+    assert find_object_file("src/tools/list.cpp", objects) is None
+
+
+# Two initializers with the same code, then one with other code. Padded to 16 bytes.
+# The uninitialized data behind them makes the image long enough to read from.
+_SAME = b"\xb0\x01\xc3".ljust(16, b"\x90")
+_OTHER = b"\x33\xc0\xc3".ljust(16, b"\x90")
+_ORIG = RawImage.from_memory(_SAME + _SAME + _OTHER, base_addr=0x1000, bss=64)
+_RECOMP = RawImage.from_memory(_SAME + _SAME + _OTHER, base_addr=0x2000, bss=64)
+
+
+def _pair_by_source(
+    sources: dict[int, str],
+    objects: dict[int, str],
+    pairs: list[tuple[int, int]] | None = None,
+) -> list[tuple[int, int]]:
+    db = EntityDb()
+    with db.batch() as batch:
+        for addr, source_file in sources.items():
+            batch.set(ImageId.ORIG, addr, source_file=source_file)
+        for addr, object_file in objects.items():
+            batch.set(ImageId.RECOMP, addr, object_file=object_file)
+
+    return pair_entries_by_source_file(
+        db,
+        _ORIG,
+        _RECOMP,
+        CrtStartupArray(entries=[0x1000, 0x1010, 0x1020]),
+        CrtStartupArray(entries=[0x2000, 0x2010, 0x2020]),
+        pairs or [],
+    )
+
+
+def test_pair_by_source_file():
+    """Should pair by file, even if the order in the two arrays is not the same."""
+    assert _pair_by_source(
+        {0x1000: "a.cpp", 0x1010: "b.cpp"}, {0x2000: "b.obj", 0x2010: "a.obj"}
+    ) == [(0x1000, 0x2010), (0x1010, 0x2000)]
+
+
+def test_pair_by_source_file_not_annotated():
+    """Should leave entries without an annotation alone."""
+    assert not _pair_by_source({}, {0x2000: "a.obj"})
+
+
+def test_pair_by_source_file_different_code():
+    """Should not pair functions that do not have the same instructions."""
+    assert not _pair_by_source({0x1000: "a.cpp"}, {0x2020: "a.obj"})
+
+
+def test_pair_by_source_file_ambiguous():
+    """Should not guess between two entries, or between two annotations."""
+    assert not _pair_by_source({0x1000: "a.cpp"}, {0x2000: "a.obj", 0x2010: "a.obj"})
+    assert not _pair_by_source({0x1000: "a.cpp", 0x1010: "a.cpp"}, {0x2000: "a.obj"})
+
+
+def test_pair_by_source_file_already_paired():
+    """Should not use an entry that was paired before, on either side."""
+    sources = {0x1000: "a.cpp"}
+    objects = {0x2000: "a.obj"}
+    assert not _pair_by_source(sources, objects, [(0x1010, 0x2000)])
+    assert not _pair_by_source(sources, objects, [(0x1000, 0x2010)])
+
+
+def test_pair_by_source_file_other_file_without_initializer():
+    """Should not use the initializer of another file with the same name if the
+    annotated file has none."""
+    assert not _pair_by_source(
+        {0x1000: "src/game/a.cpp"},
+        {0x2000: "obj/engine/a.obj", 0x2100: "obj/game/a.obj"},
+    )

@@ -9,6 +9,7 @@ from reccmp.analysis.crt_startup import (
     match_destructors,
     match_function_sets,
     pair_entries_by_module,
+    pair_entries_by_source_file,
 )
 from reccmp.analysis.xref import create_xref_matches
 from reccmp.cvdump.demangler import (
@@ -17,6 +18,7 @@ from reccmp.cvdump.demangler import (
 from reccmp.formats import PEImage
 from reccmp.types import EntityType, ImageId
 from .db import EntityDb
+from .event import ReccmpEvent, ReccmpReportProtocol, reccmp_report_nop
 from .queries import get_overloaded_functions, get_named_thunks
 
 logger = logging.getLogger(__name__)
@@ -93,7 +95,12 @@ def unique_names_for_overloaded_functions(db: EntityDb):
                 batch.set(ImageId.RECOMP, func.recomp_addr, computed_name=new_name)
 
 
-def match_crt_startup(db: EntityDb, orig_bin: PEImage, recomp_bin: PEImage):
+def match_crt_startup(
+    db: EntityDb,
+    orig_bin: PEImage,
+    recomp_bin: PEImage,
+    report: ReccmpReportProtocol = reccmp_report_nop,
+):
     """Match CRT function entities established in create_crt_functions().
     For best performance, call after set_max_size() has provided a limit for
     CRT function size. Otherwise, the xref collector will read more
@@ -115,9 +122,24 @@ def match_crt_startup(db: EntityDb, orig_bin: PEImage, recomp_bin: PEImage):
             pairs += pair_entries_by_module(
                 db, orig_bin, recomp_bin, orig_array, recomp_array, pairs
             )
+            # Last, so that an annotation in the wrong file cannot take an
+            # initializer that belongs to another one.
+            pairs += pair_entries_by_source_file(
+                db, orig_bin, recomp_bin, orig_array, recomp_array, pairs
+            )
             matches.extend(match_function_sets(orig_array, recomp_array, pairs))
             matches.extend(match_destructors(orig_array, recomp_array, pairs))
 
     with db.batch() as batch:
         for orig_addr, recomp_addr in matches:
             batch.match(orig_addr, recomp_addr)
+
+    for ent in db.unmatched(ImageId.ORIG):
+        source_file = ent.get("source_file")
+        if source_file is not None:
+            assert ent.orig_addr is not None
+            report(
+                ReccmpEvent.NO_MATCH,
+                ent.orig_addr,
+                msg=f"Failed to match initializer at 0x{ent.orig_addr:x} with file '{source_file}'",
+            )

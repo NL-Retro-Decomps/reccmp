@@ -3,6 +3,7 @@ import re
 import struct
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import PureWindowsPath
 from typing import Iterator
 import bisect
 import capstone
@@ -42,6 +43,11 @@ _CRT_FUNCTION_NAMES = {
     CrtStartupArrayType.C_PRE_TERM: "$CRT_C_Pre-Terminator",
     CrtStartupArrayType.C_TERM: "$CRT_C_Terminator",
 }
+
+
+CPP_INITIALIZER_NAME = _CRT_FUNCTION_NAMES[CrtStartupArrayType.CPP_INIT]
+"""Used as the name in a SYNTHETIC annotation, this means: the C++ initializer
+of the code file that contains the annotation."""
 
 
 def get_crt_function_name(type_: CrtStartupArrayType) -> str:
@@ -367,6 +373,107 @@ def pair_entries_by_module(
         ent = db.get(ImageId.RECOMP, next_recomp)
         module = ent.get("module") if ent is not None else None
         candidates = by_module.get((module, shape), [])
+        if len(candidates) == 1:
+            proposals.setdefault(candidates[0], []).append(entry)
+
+    return [
+        (orig_entries[0], recomp_entry)
+        for recomp_entry, orig_entries in proposals.items()
+        if len(orig_entries) == 1
+    ]
+
+
+def find_object_file(source_file: str, object_files: set[str]) -> str | None:
+    """Return the object file compiled from the source file: the one with the same
+    file name, ignoring the extension. If there are several, compare the names of
+    the parent directories too, going up from the file, and take the one with the
+    most in common. Return None if that does not leave exactly one."""
+
+    def parts(path: str) -> list[str]:
+        # PureWindowsPath accepts both kinds of path separator.
+        return [
+            part.lower()
+            for part in reversed(PureWindowsPath(path).with_suffix("").parts)
+        ]
+
+    source_parts = parts(source_file)
+    best: list[str] = []
+    best_common = 1
+    for object_file in object_files:
+        common = 0
+        for a, b in zip(source_parts, parts(object_file)):
+            if a != b:
+                break
+            common += 1
+
+        if common > best_common:
+            best, best_common = [object_file], common
+        elif common == best_common:
+            best.append(object_file)
+
+    return best[0] if len(best) == 1 else None
+
+
+def pair_entries_by_source_file(
+    db: EntityDb,
+    orig_bin: Image,
+    recomp_bin: Image,
+    orig_array: CrtStartupArray,
+    recomp_array: CrtStartupArray,
+    pairs: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    """Pair array entries that are annotated as the initializer of a code file.
+
+    This is for an object file with an initializer and no other code: there is no
+    function next to the initializer for pair_entries_by_module() to go by.
+
+    The recomp entry must be unpaired, come from the object file compiled from that
+    code file and have the same code shape. If there is not exactly one, or if two
+    annotations lead to the same entry, the orig entry is not paired."""
+
+    def target(array: CrtStartupArray, entry: int) -> int:
+        return array.function_set.get(entry, (entry,))[0]
+
+    orig_paired = {o for o, _ in pairs}
+    recomp_paired = {r for _, r in pairs}
+
+    sources: dict[int, str] = {}
+    for entry in orig_array.entries:
+        ent = db.get(ImageId.ORIG, target(orig_array, entry))
+        source_file = ent.get("source_file") if ent is not None else None
+        if entry not in orig_paired and source_file is not None:
+            sources[entry] = source_file
+
+    if not sources:
+        return []
+
+    # Choose from every object file, not only those with an initializer, so that
+    # a file without one is not mistaken for another file with the same name.
+    object_files = {
+        object_file
+        for ent in db.all(ImageId.RECOMP)
+        if (object_file := ent.get("object_file")) is not None
+    }
+    by_object: dict[str, list[int]] = {}
+    for entry in recomp_array.entries:
+        ent = db.get(ImageId.RECOMP, target(recomp_array, entry))
+        object_file = ent.get("object_file") if ent is not None else None
+        if object_file is not None:
+            by_object.setdefault(object_file, []).append(entry)
+
+    proposals: dict[int, list[int]] = {}
+    for entry, source_file in sources.items():
+        shape = read_code_shape(orig_bin, target(orig_array, entry))
+        object_file = find_object_file(source_file, object_files)
+        if not shape or object_file is None:
+            continue
+
+        candidates = [
+            recomp_entry
+            for recomp_entry in by_object.get(object_file, [])
+            if recomp_entry not in recomp_paired
+            and read_code_shape(recomp_bin, target(recomp_array, recomp_entry)) == shape
+        ]
         if len(candidates) == 1:
             proposals.setdefault(candidates[0], []).append(entry)
 
