@@ -18,6 +18,7 @@ from reccmp.analysis import (
     find_import_thunks,
     find_vtordisp,
     find_eh_handlers,
+    find_scope_tables,
     is_likely_latin1,
 )
 from reccmp.analysis.crt_startup import (
@@ -150,6 +151,21 @@ def create_seh_entities(db: EntityDb, img_id: ImageId, binfile: PEImage):
                         type=EntityType.LABEL,
                         name=f"__Unwind({unwind.target_state})",
                     )
+
+        for table in find_scope_tables(binfile):
+            # The compiler does not name this table in the PDB. Put its contents in the
+            # name, relative to the function, so that only equal tables get the same name.
+            entries = ", ".join(
+                f"({level}, {filter_addr and filter_addr - table.function_addr:#x}, "
+                f"{handler_addr - table.function_addr:#x})"
+                for level, filter_addr, handler_addr in table.entries
+            )
+            batch.set(
+                img_id,
+                table.addr,
+                type=EntityType.DATA,
+                name=f"__scopetable[{entries}]",
+            )
 
 
 def create_imports(db: EntityDb, image_id: ImageId, binfile: Image):

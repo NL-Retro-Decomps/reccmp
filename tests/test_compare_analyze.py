@@ -19,7 +19,12 @@ from reccmp.compare.analyze import (
     create_import_thunks,
     create_seh_entities,
 )
-from reccmp.analysis.funcinfo import FuncInfo, UnwindMapEntry
+from reccmp.analysis.funcinfo import (
+    FuncInfo,
+    ScopeTable,
+    ScopeTableEntry,
+    UnwindMapEntry,
+)
 
 
 @pytest.fixture(name="db")
@@ -502,6 +507,8 @@ def test_create_seh_entities(db: EntityDb, image_id: ImageId):
     Structured Exception Handling (SEH) funcinfo struct."""
     handler_addr, unwind_addr, funcinfo_addr = (0x1000, 0x2000, 0x3000)
     pe_image = Mock(spec=PEImage)
+    pe_image.get_code_regions.return_value = []
+    pe_image.get_const_regions.return_value = []
     mock_funcinfo_data = [
         (handler_addr, FuncInfo(funcinfo_addr, (UnwindMapEntry(-1, unwind_addr),)))
     ]
@@ -522,3 +529,24 @@ def test_create_seh_entities(db: EntityDb, image_id: ImageId):
     e = db.get(image_id, funcinfo_addr)
     assert e is not None
     assert e.get("type") == EntityType.DATA
+
+
+@pytest.mark.parametrize("image_id", ImageId)
+def test_create_seh_entities_scope_table(db: EntityDb, image_id: ImageId):
+    """The name of a `__try` scope table has its contents relative to the function,
+    so tables only get the same name if they are equal."""
+    table = ScopeTable(
+        0x3000,
+        0x1000,
+        (ScopeTableEntry(-1, 0x1020, 0x1030), ScopeTableEntry(0, 0, 0x1040)),
+    )
+    with (
+        patch("reccmp.compare.analyze.find_eh_handlers", return_value=[]),
+        patch("reccmp.compare.analyze.find_scope_tables", return_value=[table]),
+    ):
+        create_seh_entities(db, image_id, Mock(spec=PEImage))
+
+    e = db.get(image_id, 0x3000)
+    assert e is not None
+    assert e.get("type") == EntityType.DATA
+    assert e.get("name") == "__scopetable[(-1, 0x20, 0x30), (0, 0x0, 0x40)]"

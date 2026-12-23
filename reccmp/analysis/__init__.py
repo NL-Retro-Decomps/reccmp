@@ -1,5 +1,5 @@
 from .float_const import find_float_consts
-from .funcinfo import find_eh_handlers
+from .funcinfo import find_eh_handlers, find_scope_tables
 from .imports import find_import_thunks
 from .pointers import find_pointers
 from .string_const import find_string_consts, is_likely_latin1
