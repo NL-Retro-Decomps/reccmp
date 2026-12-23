@@ -239,7 +239,7 @@ class Compare:
         for img_id in (ImageId.ORIG, ImageId.RECOMP):
             set_max_size(self._db, img_id)
 
-        match_crt_startup(self._db, self.orig_bin, self.recomp_bin)
+        match_crt_startup(self._db, self.orig_bin, self.recomp_bin, self.report)
         check_vtables(self._db)
         match_ref(self._db, self.report)
         unique_names_for_overloaded_functions(self._db)
@@ -281,6 +281,7 @@ class Compare:
             .publics()
             .symbols()
             .section_contributions()
+            .modules()
             .types()
             .run()
         )

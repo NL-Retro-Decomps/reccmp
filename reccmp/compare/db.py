@@ -76,6 +76,12 @@ class EntityKeyValueStore(TypedDict):
     module: NotRequired[int]
     """For a RECOMP entity, the id of the module (object file) that contributes it."""
 
+    object_file: NotRequired[str]
+    """For a RECOMP entity, the path of that object file, as the linker saw it."""
+
+    source_file: NotRequired[str]
+    """For an ORIG initializer that was annotated as such: the code file with the annotation."""
+
     parent_function: NotRequired[int]
     """The orig address of the function that owns this static variable."""
 

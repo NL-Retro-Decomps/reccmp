@@ -136,6 +136,13 @@ Synthetic functions should be annotated with `SYNTHETIC`. A synthetic function i
 // MxList<MxRegionLeftRight *>::`scalar deleting destructor'
 ```
 
+The initializer that the compiler makes for the static objects of a code file has no unique name. `reccmp` normally finds these by the variables they use, or by the matched functions next to them. If a file has an initializer and no other code, that does not work. Then annotate it in that code file with the special name `$CRT_CPP_Initializer`. The code file must have exactly one unmatched initializer with the same instructions.
+
+```c++
+// SYNTHETIC: LEGO1 0x10003210
+// $CRT_CPP_Initializer
+```
+
 #### `LIBRARY`
 
 Functions located in 3rd party libraries should be annotated with `LIBRARY`. This can be useful for working towards a full accounting of all the functions present in the binaries.
