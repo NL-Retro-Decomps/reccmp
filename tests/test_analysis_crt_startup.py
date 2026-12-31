@@ -11,6 +11,7 @@ from reccmp.analysis.crt_startup import (
     match_function_sets,
     read_atexit_call,
     read_function_set,
+    read_guarded_setter,
     select_atexit_destructors,
 )
 from reccmp.analysis.xref import RefType
@@ -543,3 +544,43 @@ def test_pair_by_source_file_other_file_without_initializer():
         {0x1000: "src/game/a.cpp"},
         {0x2000: "obj/engine/a.obj", 0x2100: "obj/game/a.obj"},
     )
+
+
+# std::ctype<unsigned short>::id in VC6: if the guard bit is not set, set it. Then jump
+# to the atexit setter at the next 16-byte boundary.
+GUARDED_INITIALIZER = (
+    b"\x8a\x0d\xb4\xbd\x59\x00\xb0\x01\x84\xc8\x75\x08"
+    b"\x0a\xc8\x88\x0d\xb4\xbd\x59\x00\xe9\x07\x00\x00\x00"
+)
+
+
+def test_read_guarded_setter():
+    """Should return the address that the guarded initializer jumps to."""
+    img = RawImage.from_memory(GUARDED_INITIALIZER + b"\x90" * 7 + b"\xc3")
+    assert read_guarded_setter(img, 0) == 32
+
+
+@pytest.mark.parametrize(
+    "code",
+    (
+        # The byte that is written is not the guard that is tested.
+        GUARDED_INITIALIZER[:16] + b"\xb5" + GUARDED_INITIALIZER[17:],
+        # No jump at the end
+        GUARDED_INITIALIZER[:20] + b"\xc3\x90\x90\x90\x90",
+        b"\x90" * 25,
+    ),
+)
+def test_read_guarded_setter_no_match(code: bytes):
+    assert read_guarded_setter(RawImage.from_memory(code), 0) is None
+
+
+def test_match_function_sets_guarded_setter():
+    """Should match the atexit setters of two matched guarded initializers."""
+    orig = CrtStartupArray(entries=[100, 200], guarded_setters={100: 132, 200: 232})
+    recomp = CrtStartupArray(entries=[500, 600], guarded_setters={500: 532})
+
+    assert match_function_sets(orig, recomp, [(100, 500), (200, 600)]) == [
+        (100, 500),
+        (132, 532),
+        (200, 600),
+    ]

@@ -58,10 +58,12 @@ def create_crt_functions(db: EntityDb, image_id: ImageId, binfile: PEImage):
             base_name = get_crt_function_name(array_type)
             for entry in array.entries:
                 destructor = array.destructors.get(entry)
+                setter = array.guarded_setters.get(entry)
                 for addr in (
                     entry,
                     *array.function_set.get(entry, ()),
                     *((destructor,) if destructor is not None else ()),
+                    *((setter,) if setter is not None else ()),
                 ):
                     batch.set(
                         image_id,

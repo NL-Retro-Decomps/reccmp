@@ -74,6 +74,28 @@ class CrtStartupArray:
     """Maps the array entry to the address of the destructor that its initializer
     registers with atexit, if any."""
 
+    guarded_setters: dict[int, int] = field(default_factory=dict)
+    """Maps the array entry of a guarded initializer to its atexit setter."""
+
+
+GUARDED_PATTERN = re.compile(
+    rb"\x8a\x0d(.{4})\xb0\x01\x84\xc8\x75\x08\x0a\xc8\x88\x0d\1\xe9(.{4})", re.DOTALL
+)
+"""Observed pattern for a static member of a class template: test and set the
+guard bit, then jump to the atexit setter in both cases (VC6, for example
+std::ctype<unsigned short>::id)."""
+
+
+def read_guarded_setter(binfile: Image, addr: int) -> int | None:
+    """If the function at the given address is a guarded initializer, return the
+    address of the atexit setter that it jumps to."""
+    match = GUARDED_PATTERN.match(binfile.read(addr, 25))
+    if match is None:
+        return None
+
+    (displacement,) = struct.unpack("<i", match.group(2))
+    return addr + match.end() + displacement
+
 
 def read_crt_array(binfile: Image, span: range) -> Iterator[int]:
     """Read 4-byte (dword) pointers from the specified range.
@@ -212,6 +234,10 @@ def read_crt_functions(
         function_set = read_function_set(binfile, addr)
         if function_set:
             array.function_set[addr] = function_set
+
+        setter = read_guarded_setter(binfile, addr)
+        if setter is not None:
+            array.guarded_setters[addr] = setter
 
         # The destructor is registered by the last function in the set
         # (the atexit setter, or the initializer if there is no setter).
@@ -521,6 +547,11 @@ def match_function_sets(
         else:
             # Neither side used a thunk pattern, just match the entries directly.
             matches.append((orig_entry, recomp_entry))
+
+        orig_setter = orig_array.guarded_setters.get(orig_entry)
+        recomp_setter = recomp_array.guarded_setters.get(recomp_entry)
+        if orig_setter is not None and recomp_setter is not None:
+            matches.append((orig_setter, recomp_setter))
 
     return matches
 
