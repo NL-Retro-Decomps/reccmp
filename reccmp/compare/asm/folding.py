@@ -92,13 +92,16 @@ def create_folded_name_lookup(
         return twins[0].match_name()
 
     def folded_lookup(
-        addr: int, exact: bool = False, indirect: bool = False
+        addr: int,
+        exact: bool = False,
+        indirect: bool = False,
+        past_end: bool = False,
     ) -> str | None:
         if not indirect:
             name = folded_name(addr)
             if name is not None:
                 return name
-        return lookup(addr, exact=exact, indirect=indirect)
+        return lookup(addr, exact=exact, indirect=indirect, past_end=past_end)
 
     return folded_lookup
 

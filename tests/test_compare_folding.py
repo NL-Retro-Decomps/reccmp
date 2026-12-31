@@ -13,7 +13,9 @@ OTHER = bytes.fromhex("8b442404 85c0 7402 8b08 c3")
 SIZE = len(SAME)
 
 
-def fallback(addr: int, exact: bool = False, indirect: bool = False) -> str | None:
+def fallback(
+    addr: int, exact: bool = False, indirect: bool = False, past_end: bool = False
+) -> str | None:
     return f"own_{addr:x}"
 
 

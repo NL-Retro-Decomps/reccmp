@@ -62,11 +62,17 @@ class ParseAsm:
         return False
 
     def lookup(
-        self, addr: int, exact: bool = False, indirect: bool = False
+        self,
+        addr: int,
+        exact: bool = False,
+        indirect: bool = False,
+        past_end: bool = False,
     ) -> str | None:
         """Wrapper for user-provided name lookup"""
         if callable(self.name_lookup):
-            return self.name_lookup(addr, exact=exact, indirect=indirect)
+            return self.name_lookup(
+                addr, exact=exact, indirect=indirect, past_end=past_end
+            )
 
         return None
 
@@ -131,9 +137,10 @@ class ParseAsm:
 
     def hex_replace_annotated(self, match: re.Match) -> str:
         """For replacing immediate value operands. Here we replace the value
-        only if the name lookup returns something. Do not use a placeholder."""
+        only if the name lookup returns something. Do not use a placeholder.
+        A loop over an array compares its pointer with the address just past the end."""
         value = int(match.group(1), 16)
-        placeholder = self.lookup(value)
+        placeholder = self.lookup(value, past_end=True)
         if placeholder is not None:
             return placeholder
 

@@ -17,7 +17,11 @@ class AddrTestProtocol(Protocol):
 
 class NameReplacementProtocol(Protocol):
     def __call__(
-        self, addr: int, exact: bool = False, indirect: bool = False
+        self,
+        addr: int,
+        exact: bool = False,
+        indirect: bool = False,
+        past_end: bool = False,
     ) -> str | None: ...
 
 
@@ -38,7 +42,9 @@ def create_name_lookup(
 
         return None
 
-    def get_name(entity: ReccmpEntity, offset: int = 0) -> str | None:
+    def get_name(
+        entity: ReccmpEntity, offset: int = 0, past_end: bool = False
+    ) -> str | None:
         """The offset is the difference between the input search address and the entity's
         starting address. Decide whether to return the base name (match_name) or
         a string with the base name plus the offset.
@@ -47,13 +53,12 @@ def create_name_lookup(
             return entity.match_name()
 
         # We will not return an offset name if this is not a variable
-        # or if the offset is outside the range of the entity. The address just
-        # past the end counts: a loop over an array compares its pointer with it.
-        # A variable that starts there has its own name, which comes first.
+        # or if the offset is outside the range of the entity.
+        size = entity.any_size(image_id)
         if entity.entity_type not in (
             EntityType.DATA,
             EntityType.OFFSET,
-        ) or offset > entity.any_size(image_id):
+        ) or not (offset < size or (past_end and offset == size)):
             return None
 
         type_key = entity.get("data_type")
@@ -98,14 +103,23 @@ def create_name_lookup(
         return None
 
     @cache
-    def lookup(addr: int, exact: bool = False, indirect: bool = False) -> str | None:
+    def lookup(
+        addr: int,
+        exact: bool = False,
+        indirect: bool = False,
+        past_end: bool = False,
+    ) -> str | None:
         """Returns the name that represents the entity at the given address.
         If there is no suitable name, return None and let the caller choose one (i.e. placeholder).
         * exact:    If the addr is an offset of an entity (e.g. struct/array) we may return
                     a name like 'variable+8'. If exact is True, return a name only if the entity's addr
                     matches the addr parameter.
         * indirect: If True, the given addr is a pointer so we have the option to read the address
-                    from the binary to find the name."""
+                    from the binary to find the name.
+        * past_end: If True, the address just past the end of a variable gets a name too, like
+                    'variable+size'. A variable that starts there has its own name, which comes first.
+                    Only for an address that is not read or written: that would be another variable.
+        """
         if indirect:
             return indirect_lookup(addr)
 
@@ -117,6 +131,6 @@ def create_name_lookup(
         base_addr = entity.addr(image_id)
         assert base_addr is not None
         offset = addr - base_addr
-        return get_name(entity, offset)
+        return get_name(entity, offset, past_end)
 
     return lookup

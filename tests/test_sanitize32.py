@@ -76,7 +76,7 @@ def test_pointer_instructions_with_name(inst: DisasmLiteTuple):
     _, op_str = p.sanitize(inst)
 
     # Using sample instructions where exact match is not required
-    name_lookup.assert_called_with(0x1234, exact=False, indirect=False)
+    name_lookup.assert_called_with(0x1234, exact=False, indirect=False, past_end=False)
     assert "[0x1234]" not in op_str
     assert "[Hello]" in op_str
 
@@ -127,7 +127,7 @@ def test_displacement_with_name(inst: DisasmLiteTuple):
     p = ParseAsm(addr_test=addr_test, name_lookup=name_lookup)
     _, op_str = p.sanitize(inst)
 
-    name_lookup.assert_called_with(0x1234, exact=False, indirect=False)
+    name_lookup.assert_called_with(0x1234, exact=False, indirect=False, past_end=False)
     assert "0x1234]" not in op_str
     assert "Hello]" in op_str
 
@@ -282,7 +282,7 @@ def test_jmp_with_name_lookup():
 
     _, op_str = p.sanitize((0x1000, 5, "jmp", "0x2000"))
 
-    name_lookup.assert_called_with(0x2000, exact=True, indirect=False)
+    name_lookup.assert_called_with(0x2000, exact=True, indirect=False, past_end=False)
     assert op_str == "Hello"
 
 
@@ -326,7 +326,7 @@ def test_cmp_with_name_lookup():
 
     _, op_str = p.sanitize(inst)
 
-    name_lookup.assert_called_with(0x2000, exact=False, indirect=False)
+    name_lookup.assert_called_with(0x2000, exact=False, indirect=False, past_end=True)
     assert op_str == "eax, Hello"
 
 
@@ -351,7 +351,7 @@ def test_call_with_name_lookup():
 
     _, op_str = p.sanitize(inst)
 
-    name_lookup.assert_called_with(0x1234, exact=True, indirect=False)
+    name_lookup.assert_called_with(0x1234, exact=True, indirect=False, past_end=False)
     assert op_str == "Hello"
 
 
@@ -384,7 +384,7 @@ def test_absolute_indirect():
 
     _, op_str = p.sanitize(inst)
 
-    name_lookup.assert_called_with(0x1234, exact=True, indirect=True)
+    name_lookup.assert_called_with(0x1234, exact=True, indirect=True, past_end=False)
     assert op_str == "dword ptr [<OFFSET1>]"
 
 
@@ -580,3 +580,29 @@ def test_32bit_jump_table():
         (start + 0x10, "start + 0x20"),
         (start + 0x14, "start + 0x30"),
     ]
+
+
+def test_past_end_only_for_cmp_immediate():
+    """The address just past a variable has a name where a loop compares with it.
+    An instruction that reads or writes there uses another variable, which has no name.
+    """
+
+    def lookup(
+        addr: int,
+        exact: bool = False,
+        indirect: bool = False,
+        past_end: bool = False,
+    ) -> str | None:
+        del exact, indirect
+        return "Hello+16" if past_end and addr == 0x2010 else None
+
+    p = ParseAsm(addr_test=lambda *_: True, name_lookup=lookup)
+
+    assert p.sanitize((0x1000, 6, "cmp", "ecx, 0x2010"))[1] == "ecx, Hello+16"
+    for mnemonic, op_str in (
+        ("mov", "eax, dword ptr [0x2010]"),
+        ("cmp", "dword ptr [0x2010], 0xa"),
+        ("mov", "eax, 0x2010"),
+        ("mov", "eax, dword ptr [ecx*4 + 0x2010]"),
+    ):
+        assert "Hello" not in p.sanitize((0x1000, 7, mnemonic, op_str))[1]
