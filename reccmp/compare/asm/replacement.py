@@ -47,11 +47,13 @@ def create_name_lookup(
             return entity.match_name()
 
         # We will not return an offset name if this is not a variable
-        # or if the offset is outside the range of the entity.
+        # or if the offset is outside the range of the entity. The address just
+        # past the end counts: a loop over an array compares its pointer with it.
+        # A variable that starts there has its own name, which comes first.
         if entity.entity_type not in (
             EntityType.DATA,
             EntityType.OFFSET,
-        ) or offset >= entity.any_size(image_id):
+        ) or offset > entity.any_size(image_id):
             return None
 
         type_key = entity.get("data_type")

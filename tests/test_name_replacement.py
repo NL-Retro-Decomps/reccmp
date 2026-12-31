@@ -86,8 +86,25 @@ def test_offset_name(db: EntityDb, entity_type: EntityType):
     assert lookup(100) is not None
     assert lookup(101) is not None
 
+    # Just past the end: where a loop over an array stops
+    assert lookup(110) is not None
+    assert lookup(110) != lookup(109)
+
     # Outside the range = no name
-    assert lookup(110) is None
+    assert lookup(111) is None
+
+
+def test_offset_name_end_is_next_variable(db: EntityDb):
+    """The address just past a variable has the name of the variable that starts there."""
+    with db.batch() as batch:
+        batch.set(ImageId.ORIG, 100, name="Hello", type=EntityType.DATA, size=10)
+        batch.set(ImageId.ORIG, 110, name="World", type=EntityType.DATA, size=10)
+
+    name = create_lookup(db)(110)
+
+    assert name is not None
+    assert "World" in name
+    assert "Hello" not in name
 
 
 def test_offset_name_non_variables(db: EntityDb):
