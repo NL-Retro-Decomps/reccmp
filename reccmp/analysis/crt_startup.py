@@ -535,8 +535,10 @@ def pair_entries_by_source_file(
     of its file, so the function that follows it is from the next file.
 
     The recomp entry must be unpaired, come from the object file compiled from that
-    code file and have the same code shape. If there is not exactly one, or if two
-    annotations lead to the same entry, the orig entry is not paired."""
+    code file and have the same code shape. An object file can have several of those,
+    for example for two global objects of the same class. They are in the order of the
+    source code, so they are paired in order if the file has as many annotations
+    for that shape. Otherwise none of them is paired."""
 
     def target(array: CrtStartupArray, entry: int) -> int:
         return array.function_set.get(entry, (entry,))[0]
@@ -568,27 +570,25 @@ def pair_entries_by_source_file(
         if object_file is not None:
             by_object.setdefault(object_file, []).append(entry)
 
-    proposals: dict[int, list[int]] = {}
+    annotated: dict[tuple[str, tuple[str, ...]], list[int]] = {}
     for entry, source_file in sources.items():
         shape = read_code_shape(orig_bin, target(orig_array, entry))
         object_file = find_object_file(source_file, object_files)
-        if not shape or object_file is None:
-            continue
+        if shape and object_file is not None:
+            annotated.setdefault((object_file, shape), []).append(entry)
 
+    new_pairs: list[tuple[int, int]] = []
+    for (object_file, shape), orig_entries in annotated.items():
         candidates = [
             recomp_entry
             for recomp_entry in by_object.get(object_file, [])
             if recomp_entry not in recomp_paired
             and read_code_shape(recomp_bin, target(recomp_array, recomp_entry)) == shape
         ]
-        if len(candidates) == 1:
-            proposals.setdefault(candidates[0], []).append(entry)
+        if len(candidates) == len(orig_entries):
+            new_pairs.extend(zip(orig_entries, candidates))
 
-    return [
-        (orig_entries[0], recomp_entry)
-        for recomp_entry, orig_entries in proposals.items()
-        if len(orig_entries) == 1
-    ]
+    return new_pairs
 
 
 def pair_entries_by_object_file(

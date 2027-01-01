@@ -617,6 +617,13 @@ def test_pair_by_source_file_ambiguous():
     assert not _pair_by_source({0x1000: "a.cpp", 0x1010: "a.cpp"}, {0x2000: "a.obj"})
 
 
+def test_pair_by_source_file_several():
+    """Should pair initializers of one file in order if all of them are annotated."""
+    assert _pair_by_source(
+        {0x1000: "a.cpp", 0x1010: "a.cpp"}, {0x2000: "a.obj", 0x2010: "a.obj"}
+    ) == [(0x1000, 0x2000), (0x1010, 0x2010)]
+
+
 def test_pair_by_source_file_already_paired():
     """Should not use an entry that was paired before, on either side."""
     sources = {0x1000: "a.cpp"}
