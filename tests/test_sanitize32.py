@@ -592,8 +592,9 @@ def test_past_end_only_for_cmp_immediate():
         exact: bool = False,
         indirect: bool = False,
         past_end: bool = False,
+        element: int | None = None,
     ) -> str | None:
-        del exact, indirect
+        del exact, indirect, element
         return "Hello+16" if past_end and addr == 0x2010 else None
 
     p = ParseAsm(addr_test=lambda *_: True, name_lookup=lookup)

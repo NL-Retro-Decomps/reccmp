@@ -7,8 +7,9 @@ so that virtual addresses are replaced by symbol name or a generic
 placeholder string."""
 
 import re
-from functools import cache
+from functools import cache, partial
 from typing_extensions import Buffer
+from reccmp.analysis.registers import find_pointer_loops
 from .const import JUMP_MNEMONICS, SINGLE_OPERAND_INSTS
 from .instgen import DisasmLiteTuple, InstructGen, SectionType
 from .replacement import AddrTestProtocol, NameReplacementProtocol, OperandType
@@ -49,6 +50,7 @@ class ParseAsm:
         self.replacements: dict[int, str] = {}
         self.indirect_replacements: dict[int, str] = {}
         self.number_placeholders = True
+        self.pointer_loops: dict[int, int] = {}
 
     def reset(self):
         self.replacements = {}
@@ -135,12 +137,17 @@ class ParseAsm:
 
         return match.group(0)
 
-    def hex_replace_annotated(self, match: re.Match) -> str:
+    def hex_replace_annotated(self, match: re.Match, element: int | None = None) -> str:
         """For replacing immediate value operands. Here we replace the value
         only if the name lookup returns something. Do not use a placeholder.
-        A loop over an array compares its pointer with the address just past the end."""
+        A loop over an array compares its pointer with the address just past the end.
+        If we know that it is such a loop, `element` is the pointer in the last pass."""
         value = int(match.group(1), 16)
-        placeholder = self.lookup(value, past_end=True)
+        placeholder = None
+        if element is not None and callable(self.name_lookup):
+            placeholder = self.name_lookup(value, element=element)
+        if placeholder is None:
+            placeholder = self.lookup(value, past_end=True)
         if placeholder is not None:
             return placeholder
 
@@ -215,7 +222,10 @@ class ParseAsm:
         # In the event of pointer comparison, only replace the immediate value
         # if it is a known address.
         if inst_mnemonic == "cmp":
-            op_str = immediate_replace_regex.sub(self.hex_replace_annotated, op_str)
+            element = self.pointer_loops.get(inst_address)
+            op_str = immediate_replace_regex.sub(
+                partial(self.hex_replace_annotated, element=element), op_str
+            )
         else:
             op_str = immediate_replace_regex.sub(self.hex_replace_relocated, op_str)
 
@@ -225,6 +235,9 @@ class ParseAsm:
         self.reset()
         asm: AsmExcerpt = []
 
+        self.pointer_loops = (
+            find_pointer_loops(bytes(data), start_addr) if self.is_32bit else {}
+        )
         ig = InstructGen(bytes(data), start_addr, self.is_32bit)
 
         for section in ig.sections:

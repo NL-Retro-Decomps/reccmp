@@ -96,12 +96,15 @@ def create_folded_name_lookup(
         exact: bool = False,
         indirect: bool = False,
         past_end: bool = False,
+        element: int | None = None,
     ) -> str | None:
         if not indirect:
             name = folded_name(addr)
             if name is not None:
                 return name
-        return lookup(addr, exact=exact, indirect=indirect, past_end=past_end)
+        return lookup(
+            addr, exact=exact, indirect=indirect, past_end=past_end, element=element
+        )
 
     return folded_lookup
 

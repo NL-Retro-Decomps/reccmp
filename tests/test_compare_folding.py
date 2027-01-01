@@ -14,7 +14,11 @@ SIZE = len(SAME)
 
 
 def fallback(
-    addr: int, exact: bool = False, indirect: bool = False, past_end: bool = False
+    addr: int,
+    exact: bool = False,
+    indirect: bool = False,
+    past_end: bool = False,
+    element: int | None = None,
 ) -> str | None:
     return f"own_{addr:x}"
 

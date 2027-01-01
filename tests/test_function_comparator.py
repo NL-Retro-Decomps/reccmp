@@ -452,6 +452,48 @@ def test_displacement_with_match(
     ]
 
 
+def _loop_over(first: int, end: int) -> bytes:
+    return (
+        b"\xb9" + first.to_bytes(4, "little")  # mov ecx, first
+        + b"\x89\x01"  # mov dword ptr [ecx], eax
+        + b"\x83\xc1\x08"  # add ecx, 8
+        + b"\x81\xf9" + end.to_bytes(4, "little")  # cmp ecx, end
+        + b"\x7c\xf3"  # jl to the second instruction
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "recomp_first, recomp_end, is_match",
+    (
+        pytest.param(0x2004, 0x2044, True, id="same loop"),
+        pytest.param(0x2004, 0x204C, False, id="one more pass"),
+        pytest.param(0x2000, 0x2040, False, id="other member"),
+        pytest.param(0x2044, 0x2084, False, id="other array"),
+    ),
+)
+def test_loop_ends_in_other_variable(
+    db: EntityDb,
+    lines_db: LinesDb,
+    report: ReccmpReportProtocol,
+    recomp_first: int,
+    recomp_end: int,
+    is_match: bool,
+):
+    """A loop over a member of each element ends behind the array. What is there
+    depends on the order of the variables, which is not part of the function."""
+    with db.batch() as batch:
+        batch.set(ImageId.RECOMP, 0x2000, name="array", type=EntityType.DATA, size=0x40)
+        batch.match(0x1000, 0x2000)
+        # There is another array behind it in the recomp only.
+        batch.set(ImageId.RECOMP, 0x2040, name="other", type=EntityType.DATA, size=0x40)
+        batch.match(0x3000, 0x2040)
+
+    orig = _loop_over(0x1004, 0x1044)
+    recomp = _loop_over(recomp_first, recomp_end)
+    result = compare_functions(db, lines_db, orig, recomp, report)
+    assert (result.match_ratio == 1.0) == is_match
+
+
 def test_immediate_out_of_range(
     db: EntityDb, lines_db: LinesDb, report: ReccmpReportProtocol
 ):

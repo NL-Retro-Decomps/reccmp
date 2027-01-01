@@ -108,6 +108,35 @@ def test_offset_name_end_is_next_variable(db: EntityDb):
     assert "Hello" not in name
 
 
+def test_loop_end(db: EntityDb):
+    """The end of a loop over a variable is named after that variable and not
+    after the one that is there."""
+    with db.batch() as batch:
+        batch.set(ImageId.ORIG, 100, name="Hello", type=EntityType.DATA, size=10)
+        batch.set(ImageId.ORIG, 110, name="World", type=EntityType.DATA, size=10)
+
+    lookup = create_lookup(db)
+    assert lookup(110, element=105) == "Hello+10 (OFFSET)"
+    assert lookup(112, element=107) == "Hello+12 (OFFSET)"
+
+    # The last pass is in the other variable.
+    assert lookup(120, element=115) == "World+10 (OFFSET)"
+    # It is behind both.
+    assert lookup(130, element=125) is None
+
+
+def test_loop_end_not_outside(db: EntityDb):
+    """An end inside of the variable has the same name as without a loop,
+    and a function is not something to loop over."""
+    with db.batch() as batch:
+        batch.set(ImageId.ORIG, 100, name="Hello", type=EntityType.DATA, size=10)
+        batch.set(ImageId.ORIG, 200, name="Test", type=EntityType.FUNCTION, size=10)
+
+    lookup = create_lookup(db)
+    assert lookup(108, element=104) == lookup(108)
+    assert lookup(210, element=206) is None
+
+
 def test_offset_name_non_variables(db: EntityDb):
     """Do not return an offset name for non-variable entities. (e.g. functions)."""
     with db.batch() as batch:

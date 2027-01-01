@@ -22,6 +22,7 @@ class NameReplacementProtocol(Protocol):
         exact: bool = False,
         indirect: bool = False,
         past_end: bool = False,
+        element: int | None = None,
     ) -> str | None: ...
 
 
@@ -102,12 +103,26 @@ def create_name_lookup(
 
         return None
 
+    def loop_end_lookup(addr: int, element: int) -> str | None:
+        entity = db.get(image_id, element, exact=False)
+        if entity is None or entity.entity_type != EntityType.DATA:
+            return None
+
+        base_addr = entity.addr(image_id)
+        assert base_addr is not None
+        size = entity.any_size(image_id)
+        if element - base_addr < size <= addr - base_addr:
+            return entity.match_name(f"+{addr - base_addr}")
+
+        return None
+
     @cache
     def lookup(
         addr: int,
         exact: bool = False,
         indirect: bool = False,
         past_end: bool = False,
+        element: int | None = None,
     ) -> str | None:
         """Returns the name that represents the entity at the given address.
         If there is no suitable name, return None and let the caller choose one (i.e. placeholder).
@@ -119,9 +134,18 @@ def create_name_lookup(
         * past_end: If True, the address just past the end of a variable gets a name too, like
                     'variable+size'. A variable that starts there has its own name, which comes first.
                     Only for an address that is not read or written: that would be another variable.
+        * element:  If not None, a loop moves a pointer over an array up to the given addr, and this
+                    is the pointer in the last pass. An addr outside of the variable with the element
+                    gets a name like 'variable+offset', no matter which variable is at the addr: that
+                    is a matter of the order of the variables and not of the code.
         """
         if indirect:
             return indirect_lookup(addr)
+
+        if element is not None:
+            name = loop_end_lookup(addr, element)
+            if name is not None:
+                return name
 
         entity = db.get(image_id, addr, exact=exact)
 
