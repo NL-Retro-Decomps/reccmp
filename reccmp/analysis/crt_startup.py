@@ -378,7 +378,7 @@ def detect_crt_startup_arrays(
     }
 
 
-def read_code_shape(binfile: Image, addr: int, limit: int = 64) -> tuple[str, ...]:
+def read_code_shape(binfile: Image, addr: int, limit: int = 128) -> tuple[str, ...]:
     """Return the mnemonics of the function at `addr` up to its first RET,
     or an empty tuple if there is no RET within `limit` bytes. Two functions
     with the same shape differ at most in their operands."""

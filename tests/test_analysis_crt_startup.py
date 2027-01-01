@@ -4,6 +4,7 @@ from reccmp.analysis.crt_startup import (
     find_atexit_destructor,
     find_object_file,
     pair_entries_by_source_file,
+    read_code_shape,
     find_crt_startup_labels,
     read_crt_functions,
     collect_crt_xrefs,
@@ -566,8 +567,8 @@ def test_find_object_file_same_name():
 # The uninitialized data behind them makes the image long enough to read from.
 _SAME = b"\xb0\x01\xc3".ljust(16, b"\x90")
 _OTHER = b"\x33\xc0\xc3".ljust(16, b"\x90")
-_ORIG = RawImage.from_memory(_SAME + _SAME + _OTHER, base_addr=0x1000, bss=64)
-_RECOMP = RawImage.from_memory(_SAME + _SAME + _OTHER, base_addr=0x2000, bss=64)
+_ORIG = RawImage.from_memory(_SAME + _SAME + _OTHER, base_addr=0x1000, bss=128)
+_RECOMP = RawImage.from_memory(_SAME + _SAME + _OTHER, base_addr=0x2000, bss=128)
 
 
 def _pair_by_source(
@@ -630,6 +631,14 @@ def test_pair_by_source_file_other_file_without_initializer():
         {0x1000: "src/game/a.cpp"},
         {0x2000: "obj/engine/a.obj", 0x2100: "obj/game/a.obj"},
     )
+
+
+def test_read_code_shape():
+    """Should read a function with three guards, which is 92 bytes long, but not go on
+    forever if there is no RET."""
+    code = b"\x90" * 91 + b"\xc3"
+    assert len(read_code_shape(RawImage.from_memory(code, bss=128), 0)) == 92
+    assert not read_code_shape(RawImage.from_memory(b"\x90" * 200, bss=128), 0)
 
 
 # std::ctype<unsigned short>::id in VC6: if the guard bit is not set, set it. Then jump
