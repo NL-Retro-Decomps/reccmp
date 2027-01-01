@@ -530,8 +530,9 @@ def pair_entries_by_source_file(
 ) -> list[tuple[int, int]]:
     """Pair array entries that are annotated as the initializer of a code file.
 
-    This is for an object file with an initializer and no other code: there is no
-    function next to the initializer for pair_entries_by_module() to go by.
+    This is for an initializer that pair_entries_by_module() cannot find or gives to
+    another object file: VC6 puts the one of a template static member behind the code
+    of its file, so the function that follows it is from the next file.
 
     The recomp entry must be unpaired, come from the object file compiled from that
     code file and have the same code shape. If there is not exactly one, or if two
@@ -588,6 +589,25 @@ def pair_entries_by_source_file(
         for recomp_entry, orig_entries in proposals.items()
         if len(orig_entries) == 1
     ]
+
+
+def pair_entries_by_object_file(
+    db: EntityDb,
+    orig_bin: Image,
+    recomp_bin: Image,
+    orig_array: CrtStartupArray,
+    recomp_array: CrtStartupArray,
+    pairs: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    """Pair the array entries that the xref matching could not. An annotation says which
+    file an initializer is from and the functions next to it only suggest one, so the
+    annotations come first."""
+    annotated = pair_entries_by_source_file(
+        db, orig_bin, recomp_bin, orig_array, recomp_array, pairs
+    )
+    return annotated + pair_entries_by_module(
+        db, orig_bin, recomp_bin, orig_array, recomp_array, pairs + annotated
+    )
 
 
 def match_function_sets(

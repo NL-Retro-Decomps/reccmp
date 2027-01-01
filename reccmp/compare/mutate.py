@@ -8,8 +8,7 @@ from reccmp.analysis.crt_startup import (
     collect_crt_xrefs,
     match_destructors,
     match_function_sets,
-    pair_entries_by_module,
-    pair_entries_by_source_file,
+    pair_entries_by_object_file,
 )
 from reccmp.analysis.static_local import find_static_locals
 from reccmp.analysis.xref import create_xref_matches
@@ -120,12 +119,7 @@ def match_crt_startup(
             collect_crt_xrefs(db, ImageId.ORIG, orig_bin, orig_array)
             collect_crt_xrefs(db, ImageId.RECOMP, recomp_bin, recomp_array)
             pairs = create_xref_matches(orig_array.xrefs, recomp_array.xrefs)
-            pairs += pair_entries_by_module(
-                db, orig_bin, recomp_bin, orig_array, recomp_array, pairs
-            )
-            # Last, so that an annotation in the wrong file cannot take an
-            # initializer that belongs to another one.
-            pairs += pair_entries_by_source_file(
+            pairs += pair_entries_by_object_file(
                 db, orig_bin, recomp_bin, orig_array, recomp_array, pairs
             )
             matches.extend(match_function_sets(orig_array, recomp_array, pairs))

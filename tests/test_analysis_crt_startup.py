@@ -3,6 +3,7 @@ import pytest
 from reccmp.analysis.crt_startup import (
     find_atexit_destructor,
     find_object_file,
+    pair_entries_by_object_file,
     pair_entries_by_source_file,
     read_code_shape,
     find_crt_startup_labels,
@@ -630,6 +631,40 @@ def test_pair_by_source_file_other_file_without_initializer():
     assert not _pair_by_source(
         {0x1000: "src/game/a.cpp"},
         {0x2000: "obj/engine/a.obj", 0x2100: "obj/game/a.obj"},
+    )
+
+
+@pytest.mark.parametrize(
+    "annotated, expected",
+    (
+        (False, [(0x1010, 0x2010)]),
+        (True, [(0x1010, 0x2000)]),
+    ),
+)
+def test_pair_by_object_file(annotated: bool, expected: list[tuple[int, int]]):
+    """Should use the file of the function behind the initializer, unless an
+    annotation gives another one."""
+    db = EntityDb()
+    with db.batch() as batch:
+        if annotated:
+            batch.set(ImageId.ORIG, 0x1010, source_file="a.cpp")
+        batch.set(ImageId.RECOMP, 0x2000, object_file="a.obj", module=1)
+        batch.set(ImageId.RECOMP, 0x2010, object_file="b.obj", module=2)
+        # The first function of b.cpp
+        batch.set(ImageId.ORIG, 0x1020, type=EntityType.FUNCTION)
+        batch.set(ImageId.RECOMP, 0x2020, type=EntityType.FUNCTION, module=2)
+        batch.match(0x1020, 0x2020)
+
+    assert (
+        pair_entries_by_object_file(
+            db,
+            _ORIG,
+            _RECOMP,
+            CrtStartupArray(entries=[0x1010]),
+            CrtStartupArray(entries=[0x2000, 0x2010]),
+            [],
+        )
+        == expected
     )
 
 
