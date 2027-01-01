@@ -1,5 +1,9 @@
 import pytest
-from reccmp.analysis.registers import find_pointer_loops
+from reccmp.analysis.registers import (
+    disassemble,
+    find_pointer_loops,
+    is_memory_address,
+)
 
 # mov ecx, 0x401004
 FIRST = b"\xb9\x04\x10\x40\x00"
@@ -58,3 +62,24 @@ def test_find_pointer_loops_call_keeps_saved_register():
 def test_find_pointer_loops_no_match(code: bytes):
     """Should not guess the value of the pointer."""
     assert not find_pointer_loops(code, 0x1000)
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    (
+        pytest.param(b"\xa1\x04\x10\x40\x00", True, id="read"),
+        pytest.param(b"\x89\x04\x8d\x04\x10\x40\x00", True, id="write with an index"),
+        pytest.param(FIRST + b"\x8b\x01", True, id="read through a register"),
+        pytest.param(FIRST + b"\x8b\xd1\x8b\x42\x04", True, id="through a copy"),
+        pytest.param(b"\x68\x04\x10\x40\x00", False, id="only pushed"),
+        pytest.param(FIRST + b"\x8d\x41\x04\xc3", False, id="only calculated with"),
+        pytest.param(FIRST + b"\x33\xc9\x8b\x01", False, id="register is changed"),
+        pytest.param(
+            FIRST + b"\xe8\x00\x00\x00\x00\x8b\x01", False, id="register after a call"
+        ),
+        pytest.param(FIRST + b"\xc3\x8b\x01", False, id="after the end"),
+    ),
+)
+def test_is_memory_address(code: bytes, expected: bool):
+    """Should be certain that the value is an address."""
+    assert is_memory_address(disassemble(code, 0), 0x401004) == expected

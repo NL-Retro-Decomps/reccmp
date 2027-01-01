@@ -350,6 +350,12 @@ def collect_crt_xrefs(
     array.xrefs = xrefs
 
 
+def find_atexit_addrs(db: EntityDb, image_id: ImageId) -> set[int]:
+    """Return the known addresses of the CRT functions that register a destructor."""
+    labels = find_crt_startup_labels(db, image_id)
+    return {labels[name] for name in _ATEXIT_FUNCTION_NAMES if name in labels}
+
+
 def iter_crt_array_ranges(
     labels: dict[str, int],
 ) -> Iterator[tuple[CrtStartupArrayType, range]]:
@@ -365,7 +371,7 @@ def detect_crt_startup_arrays(
 ) -> dict[CrtStartupArrayType, CrtStartupArray]:
     """Return a map of CRT startup array types to each list of functions."""
     labels = find_crt_startup_labels(db, image_id)
-    atexit_addrs = {labels[name] for name in _ATEXIT_FUNCTION_NAMES if name in labels}
+    atexit_addrs = find_atexit_addrs(db, image_id)
     return {
         array_type: read_crt_functions(binfile, array_range, atexit_addrs)
         for array_type, array_range in iter_crt_array_ranges(labels)
@@ -637,10 +643,13 @@ def match_destructors(
 ) -> list[tuple[int, int]]:
     """Return a list of matches between the atexit destructors registered by the
     matched CRT array entries in `pairs`. An entry pair contributes a match only if
-    both initializers register a destructor."""
-    return [
-        (orig_array.destructors[orig_entry], recomp_array.destructors[recomp_entry])
-        for orig_entry, recomp_entry in pairs
-        if orig_entry in orig_array.destructors
-        and recomp_entry in recomp_array.destructors
-    ]
+    both initializers register a destructor. Initializers may share one: each object file
+    that uses the same static member registers the same destructor."""
+    return list(
+        dict.fromkeys(
+            (orig_array.destructors[orig_entry], recomp_array.destructors[recomp_entry])
+            for orig_entry, recomp_entry in pairs
+            if orig_entry in orig_array.destructors
+            and recomp_entry in recomp_array.destructors
+        )
+    )

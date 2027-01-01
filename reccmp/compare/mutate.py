@@ -11,6 +11,7 @@ from reccmp.analysis.crt_startup import (
     pair_entries_by_module,
     pair_entries_by_source_file,
 )
+from reccmp.analysis.static_local import find_static_locals
 from reccmp.analysis.xref import create_xref_matches
 from reccmp.cvdump.demangler import (
     get_function_arg_string,
@@ -143,3 +144,24 @@ def match_crt_startup(
                 ent.orig_addr,
                 msg=f"Failed to match initializer at 0x{ent.orig_addr:x} with file '{source_file}'",
             )
+
+
+def match_static_locals(db: EntityDb, orig_bin: PEImage, recomp_bin: PEImage):
+    """Match the guards and atexit functions of static local variables, and the variables
+    that only have a pointer to them in the code. Call this after the functions and the
+    CRT functions are matched."""
+    found = find_static_locals(db, orig_bin, recomp_bin)
+
+    with db.batch() as batch:
+        for orig_addr, recomp_addr in found.variables:
+            # Without a name: the comparison uses a placeholder, as for any other
+            # variable that we do not know.
+            batch.set(ImageId.ORIG, orig_addr, type=EntityType.DATA)
+            batch.set(ImageId.RECOMP, recomp_addr, type=EntityType.DATA)
+
+        for orig_addr, recomp_addr in (
+            *found.guards,
+            *found.destructors,
+            *found.variables,
+        ):
+            batch.match(orig_addr, recomp_addr)

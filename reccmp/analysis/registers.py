@@ -116,3 +116,53 @@ def find_pointer_loops(data: bytes, addr: int) -> dict[int, int]:
             loops[inst.address] = inst.operands[1].imm - step_size
 
     return loops
+
+
+def _is_register_used_as_pointer(code: list[capstone.CsInsn], register: str) -> bool:
+    """Whether the code reads or writes memory with the value that is in the register."""
+    holders = {register}
+    for inst in code:
+        for operand in inst.operands:
+            if (
+                operand.type == x86.X86_OP_MEM
+                and inst.mnemonic != "lea"
+                and register_name(inst, operand.mem.base) in holders
+            ):
+                return True
+
+        is_copy = (
+            inst.mnemonic == "mov"
+            and inst.operands[1].type == x86.X86_OP_REG
+            and register_name(inst, inst.operands[1].reg) in holders
+        )
+        holders -= get_written_registers(inst)
+        if is_copy and inst.operands[0].type == x86.X86_OP_REG:
+            holders.add(register_name(inst, inst.operands[0].reg))
+
+        # Follow one path only: the code after a conditional jump that is not taken.
+        if not holders or inst.mnemonic in ("jmp", "ret"):
+            return False
+
+    return False
+
+
+def is_memory_address(code: list[capstone.CsInsn], value: int) -> bool:
+    """Whether the value is certainly an address and not a number: the code reads or
+    writes the memory there, directly or through a register that it was put in."""
+    for i, inst in enumerate(code):
+        for operand in inst.operands:
+            if operand.type == x86.X86_OP_MEM:
+                if operand.mem.disp & 0xFFFFFFFF == value:
+                    return True
+            elif (
+                operand.type == x86.X86_OP_IMM
+                and operand.imm & 0xFFFFFFFF == value
+                and inst.mnemonic in ("mov", "add")
+                and inst.operands[0].type == x86.X86_OP_REG
+                and _is_register_used_as_pointer(
+                    code[i + 1 :], register_name(inst, inst.operands[0].reg)
+                )
+            ):
+                return True
+
+    return False
