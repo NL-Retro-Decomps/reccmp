@@ -1,6 +1,7 @@
 import struct
 import pytest
 from reccmp.analysis.crt_startup import (
+    find_atexit_destructor,
     find_object_file,
     pair_entries_by_source_file,
     find_crt_startup_labels,
@@ -424,6 +425,91 @@ def test_read_crt_functions_destructor_known_atexit():
 
     array = read_crt_functions(binfile, range(0x400180, 0x40018C), {0x400140})
     assert array.destructors == {0x400020: 0x400040}
+
+
+# An initializer with an inlined constructor: the members are set between
+# the PUSH of the destructor and the call to atexit.
+INLINED_CONSTRUCTOR = (
+    b"\x33\xc0"  # xor eax, eax
+    b"\x68\x30\x00\x40\x00"  # push 0x400030
+    b"\xa3\x00\x00\x41\x00"  # mov dword ptr [0x410000], eax
+    b"\xe8\xef\x00\x00\x00"  # call 0x400100
+    b"\x59"  # pop ecx
+    b"\xc3"  # ret
+)
+
+
+def _image_with_code(code: bytes) -> RawImage:
+    return RawImage.from_memory(code.ljust(0x200, b"\x90"), base_addr=0x400000)
+
+
+def test_find_atexit_destructor():
+    """Should find the destructor if only instructions that leave the stack
+    alone are between the PUSH and the call to atexit."""
+    binfile = _image_with_code(INLINED_CONSTRUCTOR)
+    assert find_atexit_destructor(binfile, 0x400000, {0x400100}) == 0x400030
+
+
+def test_find_atexit_destructor_same_twice():
+    """Should find the destructor if each call to atexit registers the same one."""
+    setter = b"\x68\x30\x00\x40\x00\xe8\xf6\x00\x00\x00\x59"
+    again = b"\x68\x30\x00\x40\x00\xe8\xeb\x00\x00\x00\x59\xc3"
+    binfile = _image_with_code(setter + again)
+    assert find_atexit_destructor(binfile, 0x400000, {0x400100}) == 0x400030
+
+
+@pytest.mark.parametrize(
+    "code",
+    (
+        pytest.param(
+            b"\x33\xc0\x68\x30\x00\x40\x00\x50\xe8\xf3\x00\x00\x00\x59\x59\xc3",
+            id="another value is pushed last",
+        ),
+        pytest.param(
+            b"\x68\x30\x00\x40\x00\xe8\x36\x01\x00\x00\xe8\xf1\x00\x00\x00\x59\xc3",
+            id="argument of another call",
+        ),
+        pytest.param(
+            b"\x68\x30\x00\x40\x00\x89\x04\x24\xe8\xf3\x00\x00\x00\x59\xc3",
+            id="argument is overwritten",
+        ),
+        pytest.param(
+            b"\x50\x74\x06\x58\x68\x30\x00\x40\x00\xe8\xf2\x00\x00\x00\x59\xc3",
+            id="jump to the call skips the push",
+        ),
+        pytest.param(
+            b"\x68\x30\x00\x40\x00\xe8\xf6\x00\x00\x00\x59"
+            b"\x68\x40\x00\x40\x00\xe8\xeb\x00\x00\x00\x59\xc3",
+            id="two destructors",
+        ),
+        pytest.param(
+            b"\xc3" + INLINED_CONSTRUCTOR[2:], id="after the end of the function"
+        ),
+        pytest.param(
+            b"\x68\x00\x00\x00\x10\x8b\xc0\xe8\xf4\x00\x00\x00\x59\xc3",
+            id="destructor outside of the image",
+        ),
+    ),
+)
+def test_find_atexit_destructor_no_match(code: bytes):
+    """Should not guess if the pushed address may not be the argument of atexit,
+    or if there is more than one destructor."""
+    binfile = _image_with_code(code)
+    assert find_atexit_destructor(binfile, 0x400000, {0x400100}) is None
+
+
+def test_read_crt_functions_destructor_inlined_constructor():
+    """Should map the array entry to the destructor, but only if we know where atexit is."""
+    memory = bytearray(INLINED_CONSTRUCTOR.ljust(0x200, b"\x90"))
+    memory[0x180:0x188] = struct.pack("<II", 0, 0x400000)
+    binfile = RawImage.from_memory(bytes(memory), base_addr=0x400000)
+    span = range(0x400180, 0x400188)
+
+    assert read_crt_functions(binfile, span, {0x400100}).destructors == {
+        0x400000: 0x400030
+    }
+    assert not read_crt_functions(binfile, span, {0x400140}).destructors
+    assert not read_crt_functions(binfile, span).destructors
 
 
 def test_select_atexit_destructors_known():

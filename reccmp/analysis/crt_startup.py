@@ -190,6 +190,75 @@ def read_atexit_call(binfile: Image, addr: int) -> tuple[int, int] | None:
     return (destructor, target)
 
 
+_disassembler = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+
+
+def find_atexit_registrations(
+    binfile: Image, addr: int, size: int, atexit_addrs: set[int]
+) -> list[tuple[int, int]]:
+    """Return the (address of the PUSH, pushed function) pairs for each call to
+    a known atexit function in the code at `addr`.
+
+    The compiler may put other instructions between the PUSH and the CALL, for
+    example the ones that set the members of the object. The pushed address is the
+    argument only if it is still on top of the stack: there must be no other stack
+    operation or jump between the two, and no jump from elsewhere that skips the PUSH.
+    """
+    found: list[tuple[int, int, int]] = []
+    jump_targets: list[int] = []
+    pushed: tuple[int, int] | None = None
+
+    for inst_addr, _, mnemonic, op_str in _disassembler.disasm_lite(
+        bytes(binfile.read(addr, size)), addr
+    ):
+        if mnemonic == "push" and op_str.startswith("0x"):
+            pushed = (inst_addr, int(op_str, 16))
+        elif mnemonic.startswith(("j", "loop")):
+            pushed = None
+            if op_str.startswith("0x"):
+                jump_targets.append(int(op_str, 16))
+        elif mnemonic.startswith(("push", "pop", "call", "ret", "enter", "leave")):
+            if (
+                pushed is not None
+                and mnemonic == "call"
+                and op_str.startswith("0x")
+                and int(op_str, 16) in atexit_addrs
+                and binfile.is_valid_vaddr(pushed[1])
+            ):
+                found.append((*pushed, inst_addr))
+            pushed = None
+        elif "esp" in op_str.partition(",")[0]:
+            pushed = None
+
+    return [
+        (push_addr, function)
+        for push_addr, function, call_addr in found
+        if not any(push_addr < target <= call_addr for target in jump_targets)
+    ]
+
+
+def find_atexit_destructor(
+    binfile: Image, addr: int, atexit_addrs: set[int]
+) -> int | None:
+    """Return the destructor that the initializer at `addr` registers with a known
+    atexit function, for an initializer that read_atexit_call() does not recognize:
+    its constructor is inlined. Return None unless there is exactly one."""
+    view, _ = binfile.seek(addr)
+    size = 0
+    for inst_addr, inst_size, mnemonic, _ in _disassembler.disasm_lite(
+        bytes(view[:1000]), addr
+    ):
+        if mnemonic == "ret":
+            size = inst_addr + inst_size - addr
+            break
+
+    destructors = {
+        function
+        for _, function in find_atexit_registrations(binfile, addr, size, atexit_addrs)
+    }
+    return destructors.pop() if len(destructors) == 1 else None
+
+
 def select_atexit_destructors(
     calls: dict[int, tuple[int, int]], atexit_addrs: set[int]
 ) -> dict[int, int]:
@@ -228,6 +297,7 @@ def read_crt_functions(
     a destructor (atexit, _onexit), if any."""
     array = CrtStartupArray()
     atexit_calls = {}
+    inlined: dict[int, int] = {}
     # n.b. The first value in the array is zero. It was excluded by read_crt_array.
     for addr in read_crt_array(binfile, span):
         array.entries.append(addr)
@@ -242,11 +312,18 @@ def read_crt_functions(
         # The destructor is registered by the last function in the set
         # (the atexit setter, or the initializer if there is no setter).
         # If the entry is not a thunk, the entry itself is the initializer.
-        call = read_atexit_call(binfile, function_set[-1] if function_set else addr)
+        last_function = function_set[-1] if function_set else addr
+        call = read_atexit_call(binfile, last_function)
         if call is not None:
             atexit_calls[addr] = call
+        elif atexit_addrs:
+            destructor = find_atexit_destructor(binfile, last_function, atexit_addrs)
+            if destructor is not None:
+                inlined[addr] = destructor
 
-    array.destructors = select_atexit_destructors(atexit_calls, atexit_addrs or set())
+    array.destructors = (
+        select_atexit_destructors(atexit_calls, atexit_addrs or set()) | inlined
+    )
     return array
 
 
@@ -295,9 +372,6 @@ def detect_crt_startup_arrays(
     }
 
 
-_shape_disassembler = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-
-
 def read_code_shape(binfile: Image, addr: int, limit: int = 64) -> tuple[str, ...]:
     """Return the mnemonics of the function at `addr` up to its first RET,
     or an empty tuple if there is no RET within `limit` bytes. Two functions
@@ -307,7 +381,7 @@ def read_code_shape(binfile: Image, addr: int, limit: int = 64) -> tuple[str, ..
     except Exception:  # pylint: disable=broad-exception-caught
         return ()
     shape = []
-    for inst in _shape_disassembler.disasm(data, addr):
+    for inst in _disassembler.disasm(data, addr):
         shape.append(inst.mnemonic)
         if inst.mnemonic == "ret":
             return tuple(shape)
